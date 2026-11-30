@@ -56,6 +56,10 @@ rex.bind("prefix/space", "thumbs")
 
 The action also shows up in the command palette as "Hint and Copy Text From This Pane".
 
+### Remote sessions
+
+The action works in a remote session too, where the pane runs on another machine. The module reads `rex_thumbs.py` from `root` on the machine running your config, and passes the text in the pane's command; a small launcher saves it under `~/.cache/rex-thumbs` (or `$XDG_CACHE_HOME/rex-thumbs`) on the pane's machine, one directory per version, and runs it from there. Nothing needs to be installed at the same path there, but that machine needs Python 3.10 or newer, with `rex` on the pane's `PATH`.
+
 ## Usage
 
 | Key | Action |
@@ -88,7 +92,7 @@ require("rex_thumbs").setup({
 
 | Option | Default | Notes |
 | --- | --- | --- |
-| `root` | | Checkout directory. Required: Rex doesn't give modules their file name. |
+| `root` | | Checkout directory, on the machine running your config. Required: Rex doesn't give modules their file name. |
 | `action` | `thumbs` | Name of the action to define. Call `setup` twice for two variants. |
 | `alphabet` | `qwerty` | A tmux-thumbs alphabet name, or the letters themselves. |
 | `reverse` | `false` | Give the shortest hints to the bottom of the screen. |

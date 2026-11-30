@@ -33,7 +33,7 @@ end
 
 -- Flags come out sorted; Lua-only options, false and nil are left out.
 same(
-  thumbs.command_for({
+  thumbs.script_args({
     root = "/opt/rex-thumbs",
     action = "hints",
     python = "/usr/bin/python3",
@@ -43,24 +43,63 @@ same(
     regexp = { "[A-Z]+-%d+", "foo" },
   }, "session:a", "block:b"),
   {
-    "/usr/bin/python3", "/opt/rex-thumbs/rex_thumbs.py",
     "--fg-color", "yellow",
     "--regexp", "[A-Z]+-%d+", "--regexp", "foo",
     "--reverse",
     "session:a", "block:b",
   }
 )
+same(thumbs.script_args({ root = "/r" }, "s", "b"), { "s", "b" })
+same(thumbs.script_args({ root = "/r", regexp = "x" }, "s", "b"), { "--regexp", "x", "s", "b" })
+
+-- The script travels as text, so it runs on a remote session's host too: python -c launcher, name, text, --, args.
+local checkout = assert(os.getenv("PWD"), "run from the repository root")
+local file = assert(io.open(checkout .. "/rex_thumbs.py", "rb"))
+local source = file:read("*a")
+file:close()
+same(
+  thumbs.command_for({ root = checkout, python = "/usr/bin/python3", reverse = true }, "s", "b"),
+  { "/usr/bin/python3", "-c", thumbs.launcher, "rex_thumbs.py", source, "--", "--reverse", "s", "b" }
+)
+
+-- A root that isn't a checkout fails with the path, not deep in the pane.
+local ok, err = pcall(thumbs.command_for, { root = "/nonexistent" }, "s", "b")
+assert(not ok and err:find("/nonexistent/rex_thumbs.py", 1, true), "a bad root names the missing script")
+
+-- Without io, the script runs from root.
+local saved_io = io
+io = nil
 same(thumbs.command_for({ root = "/r" }, "s", "b"), { "python3", "/r/rex_thumbs.py", "s", "b" })
-same(thumbs.command_for({ root = "/r", regexp = "x" }, "s", "b"), { "python3", "/r/rex_thumbs.py", "--regexp", "x", "s", "b" })
+io = saved_io
 
 -- Loaded by a relative path, the module can't know its root and asks for one.
-local ok, err = pcall(thumbs.command_for, {}, "s", "b")
+ok, err = pcall(thumbs.command_for, {}, "s", "b")
 assert(not ok and err:find("pass root"), "a relative load needs root")
 
 -- Loaded by an absolute path, the module finds its own root.
-local checkout = assert(os.getenv("PWD"), "run from the repository root")
 local absolute = dofile(checkout .. "/lua/rex_thumbs.lua")
-same(absolute.command_for({}, "s", "b"), { "python3", checkout .. "/rex_thumbs.py", "s", "b" })
+assert(absolute.command_for({}, "s", "b")[5] == source, "an absolute load reads its own checkout")
+
+-- The launcher caches the script on the pane's host and runs it with the arguments after --.
+local function quote(arg)
+  return "'" .. arg:gsub("'", "'\\''") .. "'"
+end
+local cache = os.tmpname()
+os.remove(cache)
+local command = thumbs.command_for({ root = checkout }, "s", "b")
+command[#command - 1], command[#command] = "--help", nil
+local words = {}
+for index, arg in ipairs(command) do
+  words[index] = quote(arg)
+end
+local pipe = assert(io.popen("XDG_CACHE_HOME=" .. quote(cache) .. " " .. table.concat(words, " ") .. " 2>&1"))
+local output = pipe:read("*a")
+pipe:close()
+assert(output:find("usage: rex_thumbs.py", 1, true), "the launcher runs the script: " .. output)
+local listing = io.popen("ls " .. quote(cache) .. "/rex-thumbs/*/rex_thumbs.py")
+assert(listing:read("*a"):find("rex_thumbs.py", 1, true), "the launcher caches the script")
+listing:close()
+os.execute("rm -rf " .. quote(cache))
 
 local function near(actual, expected)
   assert(actual, "no bounds")
@@ -117,7 +156,7 @@ table.insert(view.windows, {
 near(thumbs.pane_bounds("session:a", "block:f2"), { 0.4, 0.1, 0.3, 0.6 })
 assert(select(2, thumbs.pane_bounds("session:a", "block:f2")) == "window:f", "finds panes in other windows")
 
-thumbs.setup({ root = "/r" })
+thumbs.setup({ root = checkout })
 local action = assert(defined.thumbs, "setup defines the thumbs action")
 assert(not pcall(action.run, {}), "fails without a focused pane")
 
@@ -128,7 +167,7 @@ assert(layer.focus, "the layer takes focus")
 assert(layer.window_id == "window:w", "the layer opens in the pane's window")
 near(layer.bounds, { 0, 0, 0.59, 1 })
 assert(layer.layout.flavor == "com.superlogical.terminal.shell", "the layer holds a shell block")
-same(layer.layout.options.command, { "python3", "/r/rex_thumbs.py", "session:a", "block:a" })
+same({ unpack(layer.layout.options.command, 7) }, { "session:a", "block:a" })
 
 -- An unknown pane still gets a layer, over the whole window.
 action.run({ session_id = "session:a", block_id = "block:gone" })
