@@ -15,6 +15,7 @@ tmux-thumbs for Rex. See `README.md` for what it does and how users set it up.
 - Always pass the pane's `window_id` to `new_layer`; without it the layer opens in the session's active window, which may not be the pane's, and nothing shows. Rex's rects are already fractions of the window; clamp them, since `new_layer` rejects bounds that leave the window.
 - Rex can size the layer's terminal after the script starts (for example when its tab isn't on screen yet), so the view redraws on `SIGWINCH`.
 - Rex doesn't give modules their file name, so `setup` needs `opts.root`; the `debug.getinfo` fallback only works when loaded from a checkout.
+- The pane may run on another host (a remote session), where `root` doesn't exist. So `command_for` reads `rex_thumbs.py` from `root` and passes the text to `launcher` (`python -c`), which caches it by content on the pane's host and runs it. Keep the script working from any directory, and ship any file it reads from beside itself the same way.
 - New `setup` options need a matching argparse flag (unless Lua-only, like `python`), a README row, and a test.
 
 ## Checks

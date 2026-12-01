@@ -5,13 +5,42 @@ local M = {}
 -- module path gives a usable root: a relative one would resolve against the new pane's directory.
 local default_root = (debug.getinfo(1, "S").source or ""):match("^@(/.*)/lua/[^/]*$")
 
--- Option names match the script's long flags, with _ for -.
-local function command_for(opts, session_id, block_id)
-  local root = opts.root or default_root
-  if not root then
-    error("rex-thumbs: pass root, the checkout directory, to setup", 0)
+-- The pane, and so the script, may run on another host: a remote session's panes run on its own machine, where
+-- this checkout's path means nothing. So the script travels as text, and this launcher, run with python -c,
+-- caches it on the pane's host by content (under XDG_CACHE_HOME or ~/.cache) and runs it from there.
+-- argv: the script's name and text, then --, then the script's arguments.
+local launcher = [=[
+import hashlib, os, sys
+args = sys.argv[1:]
+split = args.index("--")
+files, args = [os.fsencode(arg) for arg in args[:split]], args[split + 1 :]
+cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+directory = os.path.join(os.fsencode(cache), b"rex-thumbs", hashlib.sha256(b"\0".join(files)).hexdigest()[:16].encode())
+os.makedirs(directory, exist_ok=True)
+for name, text in zip(files[::2], files[1::2]):
+    path = os.path.join(directory, name)
+    if not os.path.isfile(path):
+        temp = path + b".%d" % os.getpid()
+        with open(temp, "wb") as file:
+            file.write(text)
+        os.replace(temp, path)
+os.execv(sys.executable, [sys.executable, os.path.join(directory, files[0]), *args])
+]=]
+M.launcher = launcher
+
+local function read(path)
+  local file, err = io.open(path, "rb")
+  if not file then
+    error("rex-thumbs: can't read " .. path .. " (" .. tostring(err) .. "); is root the checkout directory?", 0)
   end
-  local command = { opts.python or "python3", root .. "/rex_thumbs.py" }
+  local text = file:read("*a")
+  file:close()
+  return text
+end
+
+-- Option names match the script's long flags, with _ for -.
+local function script_args(opts, session_id, block_id)
+  local command = {}
   local names = {}
   for name in pairs(opts) do
     names[#names + 1] = name
@@ -36,6 +65,26 @@ local function command_for(opts, session_id, block_id)
   end
   table.insert(command, session_id)
   table.insert(command, block_id)
+  return command
+end
+M.script_args = script_args
+
+-- python -c launcher rex_thumbs.py <text> -- <args>. Without io, the script runs from root on the pane's host.
+local function command_for(opts, session_id, block_id)
+  local root = opts.root or default_root
+  if not root then
+    error("rex-thumbs: pass root, the checkout directory, to setup", 0)
+  end
+  local python = opts.python or "python3"
+  local command
+  if io and io.open then
+    command = { python, "-c", launcher, "rex_thumbs.py", read(root .. "/rex_thumbs.py"), "--" }
+  else
+    command = { python, root .. "/rex_thumbs.py" }
+  end
+  for _, arg in ipairs(script_args(opts, session_id, block_id)) do
+    table.insert(command, arg)
+  end
   return command
 end
 M.command_for = command_for
